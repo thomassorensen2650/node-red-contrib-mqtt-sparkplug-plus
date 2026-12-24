@@ -53,8 +53,7 @@ function isTemplateType(type) {
 }
 
 function invalidElement(v, typeName) {
-    let shown;
-    try { shown = typeof v === "string" ? `'${v}'` : String(v); } catch (e) { shown = typeof v; }
+    const shown = typeof v === "string" ? `'${v}'` : String(v);
     return new TypeError(`${shown} is not a valid ${typeName} element`);
 }
 
@@ -204,9 +203,9 @@ function encodeArray(code, value) {
  * @returns {Array} the elements
  */
 function decodeArray(code, bytes) {
-    const buf = !bytes ? Buffer.alloc(0)
-        : Buffer.isBuffer(bytes) ? bytes
-        : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // A sender may omit bytes_value for an empty array. Buffer.from(arrayBuffer, ...)
+    // makes a view without copying, for a Buffer and a plain Uint8Array alike.
+    const buf = bytes ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : Buffer.alloc(0);
 
     if (code === 33) { // StringArray
         const out = [];
@@ -268,14 +267,8 @@ function hasArrayMetrics(metrics) {
  * (the library keeps them 1:1 and in order) and fill in datatype/bytes_value.
  */
 function patchEncodedMetrics(protoMetrics, metrics) {
-    if (!Array.isArray(protoMetrics) || !Array.isArray(metrics)) {
-        return;
-    }
     metrics.forEach((m, i) => {
         const p = protoMetrics[i];
-        if (!m || !p) {
-            return;
-        }
         const code = arrayTypeCode(m.type);
         if (code !== undefined) {
             p.datatype = code;
@@ -286,7 +279,7 @@ function patchEncodedMetrics(protoMetrics, metrics) {
                     throw new Error(`metric '${m.name}': ${e.message}`);
                 }
             }
-        } else if (isTemplateType(m.type) && m.value && p.templateValue) {
+        } else if (isTemplateType(m.type) && m.value && Array.isArray(m.value.metrics)) {
             patchEncodedMetrics(p.templateValue.metrics, m.value.metrics);
         }
     });
@@ -318,15 +311,13 @@ function hasUnknownTypes(metrics) {
         (m.type === "Template" && m.value && hasUnknownTypes(m.value.metrics))));
 }
 
+/**
+ * Walk the raw protobuf metrics and the library-decoded metrics in parallel
+ * (the library keeps them 1:1 and in order) and fill in type/value.
+ */
 function patchDecodedMetrics(protoMetrics, metrics) {
-    if (!Array.isArray(protoMetrics) || !Array.isArray(metrics)) {
-        return;
-    }
     protoMetrics.forEach((p, i) => {
         const m = metrics[i];
-        if (!m || !p) {
-            return;
-        }
         if (ARRAY_TYPE_NAMES[p.datatype]) {
             m.type = ARRAY_TYPE_NAMES[p.datatype];
             m.value = p.isNull === true ? null : decodeArray(p.datatype, p.bytesValue);

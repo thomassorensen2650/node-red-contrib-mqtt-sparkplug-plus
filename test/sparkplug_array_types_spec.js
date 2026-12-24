@@ -83,6 +83,37 @@ describe('Sparkplug array datatypes', function () {
 				.should.equal("b8bab89781010000b8bab89781010000");
 		});
 
+		it('64-bit elements accept BigInt, Long and a Long that went through JSON', function () {
+			// The device node clones metrics with JSON.parse(JSON.stringify(m)), which
+			// turns a Long into a plain { low, high, unsigned } object.
+			var big = Long.fromString("-4270929666821191986");
+			var ubig = Long.fromString("16444743074749521625", true);
+			var values = [-4270929666821191986n, big, JSON.parse(JSON.stringify(big))];
+			arrays.decodeArray(25, arrays.encodeArray(25, values)).map(String)
+				.should.eql([big.toString(), big.toString(), big.toString()]);
+			arrays.decodeArray(29, arrays.encodeArray(29, [ubig, JSON.parse(JSON.stringify(ubig))])).map(String)
+				.should.eql([ubig.toString(), ubig.toString()]);
+		});
+
+		it('StringArray rejects an element containing NUL (it is the separator)', function () {
+			(function () { arrays.encodeArray(33, ["a\u0000b"]); }).should.throw(/must not contain a NUL/);
+		});
+
+		it('BooleanArray decodes a bytes_value too short for its count header as []', function () {
+			arrays.decodeArray(32, Buffer.from("0100", "hex")).should.eql([]);
+		});
+
+		it('decodes from a plain Uint8Array view, not only a Buffer', function () {
+			var backing = new Uint8Array([0xff, 0x41, 0x42, 0x00, 0xff]);
+			arrays.decodeArray(33, backing.subarray(1, 4)).should.eql(["AB"]);
+		});
+
+		it('arrayTypeCode ignores non-string and scalar types', function () {
+			should(arrays.arrayTypeCode(undefined)).be.undefined();
+			should(arrays.arrayTypeCode(33)).be.undefined();
+			should(arrays.arrayTypeCode("Int32")).be.undefined();
+		});
+
 		it('StringArray tolerates a missing final terminator on decode', function () {
 			arrays.decodeArray(33, Buffer.from("4142430044", "hex")).should.eql(["ABC", "D"]);
 		});
@@ -227,6 +258,28 @@ describe('Sparkplug array datatypes', function () {
 			var out = decode(bytes);
 			out.metrics[0].type.should.equal("Int32Array");
 			out.metrics[0].value.should.eql([1, -2]);
+		});
+
+		it('decodes an array metric sent without bytes_value (and not isNull) as []', function () {
+			var bytes = Payload.encode(Payload.create({
+				metrics: [{ name: "x", datatype: 33 }]
+			})).finish();
+			decode(bytes).metrics[0].value.should.eql([]);
+		});
+
+		it('skips a sibling Template instance that has no metrics list', function () {
+			var bytes = encode({ metrics: [
+				{ name: "list", type: "StringArray", value: ["a"] },
+				{ name: "stub", type: "Template", value: { templateRef: "T", isDefinition: false } }
+			] });
+			var out = decode(bytes);
+			out.metrics[0].value.should.eql(["a"]);
+			out.metrics[1].type.should.equal("Template");
+		});
+
+		it('leaves decoded payloads without arrays untouched', function () {
+			var p = { timestamp: 1, metrics: [{ name: "a", type: "Int32", value: 1 }] };
+			decode(lib.encodePayload(p)).should.eql(lib.decodePayload(lib.encodePayload(p)));
 		});
 
 		it('leaves payloads without arrays byte-identical to the library output', function () {
