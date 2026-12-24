@@ -88,6 +88,17 @@ msg.payload = {
 }
 ```
 
+Example sending array metrics (Sparkplug B 3.0 array datatypes: `Int8Array`, `Int16Array`, `Int32Array`, `Int64Array`, `UInt8Array`, `UInt16Array`, `UInt32Array`, `UInt64Array`, `FloatArray`, `DoubleArray`, `BooleanArray`, `StringArray` and `DateTimeArray`). The value is a plain JavaScript array. 64-bit elements can be numbers, numeric strings, BigInts or `Long`s. `DateTimeArray` elements can also be `Date`s or date strings. When decoding, 64-bit elements come back as numbers, or as a `Long` if they are too large for a JavaScript number.
+```javascript
+// metric "list" defined with dataType StringArray, "temps" with DoubleArray
+msg.payload = {
+    "metrics": [
+        { "name": "list",  "value": ["ABC", "DEF"] },
+        { "name": "temps", "value": [21.5, 22.25] }
+    ]
+}
+```
+
 ### Dynamic metric definitions
 
 Metrics definitions should normally be setup via the UI, but in some cases its beneficial to configure the metrics via code. This can be done by configuring the metrics using the `msg.definition` attribute.

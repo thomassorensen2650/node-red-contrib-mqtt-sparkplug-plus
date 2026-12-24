@@ -1,3 +1,23 @@
+### Unreleased : array datatypes
+
+Fixed:
+- **Array metrics could not be used (#102).** The Sparkplug B 3.0 array datatypes
+  (`Int8Array` ... `DateTimeArray`) were missing from the device node's datatype lists,
+  so a definition using one was refused with "Invalid datatype StringArray" (or, from the
+  config, mistaken for a Template name). They also could not have been sent:
+  sparkplug-payload 1.0.3, still the latest release, encodes an array metric with
+  datatype 0 and no value, and decodes one as `null` (eclipse-tahu/tahu#317). The plugin
+  now encodes and decodes the array types itself, following the spec's "Datatype
+  Details" (little-endian packed `bytes_value`, NUL-terminated strings, MSB-first
+  bit-packed booleans with a 4-byte count). This covers top-level metrics and members of
+  (nested) Templates. Payloads without array metrics are encoded exactly as before.
+- Array elements are validated before they are sent. An element that is not a valid value
+  for its type (`null`, `""`, `"abc"`, ...) fails the message with an error naming the
+  metric. It is not sent as 0, or as the text "null".
+- The editor offers the array types for device metrics and Template members. Template
+  parameters still list only scalar types, because a Sparkplug parameter has no field
+  that can carry an array.
+
 ### 3.1.1 : nested templates (UDT arrays)
 
 A Template definition that referenced another Template could not be used at all. Four
