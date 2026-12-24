@@ -14,7 +14,8 @@
  * limitations under the License.
  **/
 
-const { encodePayload } = require("sparkplug-payload/lib/sparkplugbpayload");
+const { encodePayload: libEncodePayload } = require("sparkplug-payload/lib/sparkplugbpayload");
+const sparkplugArrays = require("./sparkplug-array-types");
 
 module.exports = function(RED) {
     "use strict";
@@ -30,8 +31,16 @@ module.exports = function(RED) {
     var aliasIgnoreMetrics = ["Node Control/Rebirth", "bdSeq"];
 
     /**
+     * Protobuf-encode a payload object. Wraps sparkplug-payload to add the
+     * Sparkplug B 3.0 array datatypes, which version 1.0.3 cannot encode.
+     */
+    function encodePayload(payload) {
+        return sparkplugArrays.encodePayload(payload, libEncodePayload);
+    }
+
+    /**
      * Try to decompress the payload if if compressed uuid is set on the payload
-     * @param {object} payload 
+     * @param {object} payload
      * @returns {object} payload
      */
     function maybeDecompressPayload(payload) {
@@ -130,7 +139,7 @@ module.exports = function(RED) {
                 
             }
         }
-        return spPayload.encodePayload(payload);
+        return encodePayload(payload);
     }
     
     /**
@@ -140,7 +149,7 @@ module.exports = function(RED) {
      */
     function sparkplugDecode(payload_) {
         let buffer = Buffer.from(payload_);
-        let payload = spPayload.decodePayload(buffer);
+        let payload = sparkplugArrays.decodePayload(buffer, spPayload.decodePayload);
         if (long.isLong(payload.seq)) {
             payload.seq = payload.seq.toNumber();
         }
@@ -176,7 +185,8 @@ module.exports = function(RED) {
 
     function MQTTSparkplugDeviceNode(n) {
         RED.nodes.createNode(this,n);
-        this.dataTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String", "Unknown", "Template"]
+        this.dataTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String"]
+            .concat(sparkplugArrays.arrayTypeNames, ["Unknown", "Template"]);
 
         this.bufferDevice = n.bufferDevice
         this.broker = n.broker;

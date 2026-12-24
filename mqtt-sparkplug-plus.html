@@ -239,7 +239,10 @@
 <script type="text/javascript">
 (function() {
 
-    var primitiveDataTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String", "Unknown"];
+    // Sparkplug B 3.0 array datatypes. Valid for metrics (including Template members),
+    // but not for Template parameters, which have no field to carry them.
+    var arrayDataTypes = ["Int8Array", "Int16Array", "Int32Array", "Int64Array", "UInt8Array", "UInt16Array", "UInt32Array", "UInt64Array", "FloatArray", "DoubleArray", "BooleanArray", "StringArray", "DateTimeArray"];
+    var primitiveDataTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String"].concat(arrayDataTypes, ["Unknown"]);
 
     /**
      * Collect all template definitions currently entered in the outer editable list.
@@ -302,10 +305,11 @@
      * Build a <select> element populated with primitive types plus optionally
      * other defined template names (excluding the one being edited, to prevent cycles).
      */
-    function buildTypeSelect(cssClass, selectedValue, extraTemplateNames) {
+    function buildTypeSelect(cssClass, selectedValue, extraTemplateNames, excludeArrays) {
         var sel = $('<select/>', { class: cssClass, style: "width:110px; margin-left:4px;" });
         var g0 = $('<optgroup/>', { label: "Datatypes" }).appendTo(sel);
         primitiveDataTypes.forEach(function(d) {
+            if (excludeArrays && arrayDataTypes.indexOf(d) !== -1) return;
             $('<option/>').val(d).text(d).prop('selected', d === selectedValue).appendTo(g0);
         });
         var names = (extraTemplateNames || []).slice();
@@ -535,7 +539,7 @@
                                 placeholder: "paramName"
                             }).val(popt.name || "").appendTo(pRow);
 
-                            buildTypeSelect("sp-tpl-param-type sp-col-type", popt.type || "String", []).appendTo(pRow);
+                            buildTypeSelect("sp-tpl-param-type sp-col-type", popt.type || "String", [], true).appendTo(pRow);
 
                             $("<input/>", {
                                 class: "sp-tpl-param-value sp-col-value",
@@ -733,7 +737,8 @@
         return _metrics;
     }
 
-    var primitiveTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String", "Unknown"];
+    var primitiveTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String",
+        "Int8Array", "Int16Array", "Int32Array", "Int64Array", "UInt8Array", "UInt16Array", "UInt32Array", "UInt64Array", "FloatArray", "DoubleArray", "BooleanArray", "StringArray", "DateTimeArray", "Unknown"];
 
     RED.nodes.registerType('mqtt sparkplug device',{
         category: 'network',
