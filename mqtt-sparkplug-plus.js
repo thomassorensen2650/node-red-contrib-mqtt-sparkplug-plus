@@ -22,8 +22,7 @@ module.exports = function(RED) {
     "use strict";
     var mqtt = require("mqtt");
     var spPayload = require('sparkplug-payload').get("spBv1.0");
-    var HttpsProxyAgent = require('https-proxy-agent');
-    var url = require('url');
+    var { HttpsProxyAgent } = require('https-proxy-agent');
     var long = require("long");
     var pako = require('pako');
     var compressed = "SPBV1.0_COMPRESSED";
@@ -182,6 +181,57 @@ module.exports = function(RED) {
         }
         var re = new RegExp("^"+ts.replace(/([\[\]\?\(\)\\\\$\^\*\.|])/g,"\\$1").replace(/\+/g,"[^/]+").replace(/\/#$/,"(\/.*)?")+"$");
         return re.test(t);
+    }
+
+    const nonFiniteTypes = ["FLOAT", "DOUBLE", "FLOATARRAY", "DOUBLEARRAY"];
+
+    /**
+     * Copy (part of) a metric, so that the one in the flow's message is not modified.
+     *
+     * The result is that of a JSON round trip, except for the values JSON cannot carry:
+     * Buffers, typed arrays, Longs and BigInts are kept, and so are NaN and +/-Infinity
+     * where `type` can hold them. In any other type they become null, because the encoder
+     * would write them as 0.
+     *
+     * @param {*} v
+     * @param {string} [type] Sparkplug datatype that `v` is a value of
+     */
+    function cloneMetric(v, type) {
+        if (typeof v === "number" && !Number.isFinite(v)) {
+            return nonFiniteTypes.includes(String(type).toUpperCase()) ? v : null;
+        }
+        if (typeof v === "bigint") {
+            // The encoder writes a BigInt as 0, and a Long too if the type is not 64-bit
+            if (Number.isSafeInteger(Number(v))) {
+                return Number(v);
+            }
+            if (v < -(2n ** 63n) || v >= 2n ** 64n) {
+                throw new RangeError(`${v} does not fit in 64 bits`);
+            }
+            return long.fromString(v.toString(), v >= 2n ** 63n);
+        }
+        if (v === null || typeof v !== "object" || long.isLong(v)) {
+            return v;
+        }
+        if (Buffer.isBuffer(v)) {
+            return Buffer.from(v);
+        }
+        if (ArrayBuffer.isView(v) && typeof v.slice === "function") {
+            return v.slice();
+        }
+        if (typeof v.toJSON === "function") { // e.g. Date
+            return v.toJSON();
+        }
+        if (Array.isArray(v)) {
+            return v.map(e => e === undefined ? null : cloneMetric(e, type));
+        }
+        let copy = {};
+        for (const [key, value] of Object.entries(v)) {
+            if (value !== undefined && typeof value !== "function") {
+                copy[key] = cloneMetric(value, key === "value" ? (v.type || type) : undefined);
+            }
+        }
+        return copy;
     }
 
     // ── Report by Exception ──────────────────────────────────────────────────
@@ -391,7 +441,9 @@ module.exports = function(RED) {
         var node = this;
 
         this.emptyBuffer = async function() {
-            let x = this.brokerConn.getItemFromQueue(this.name);
+            // Stops when the session ends. The next DBIRTH continues with the rest.
+            let next = () => this.birthMessageSend ? this.brokerConn.getItemFromQueue(this.name) : undefined;
+            let x = next();
             while(x) { 
                 // Flag copies: latestMetrics holds these same objects, and the next DBIRTH
                 // would otherwise announce its current values as historical.
@@ -400,7 +452,7 @@ module.exports = function(RED) {
                 if (dMsg) {
                     await new Promise((resolve) => this.brokerConn.publish(dMsg, !this.shouldBuffer, resolve)); 
                 }
-                x = this.brokerConn.getItemFromQueue(this.name);
+                x = next();
             }            
         }
 
@@ -499,6 +551,7 @@ module.exports = function(RED) {
         /**
          * try to send Sparkplug DBirth Messages
          * @param {function} done Node-Red Done Function 
+         * @returns {boolean} true if a DBIRTH is sent. Otherwise `done` will not be called.
          */
         this.trySendBirth = function(done) {
 
@@ -506,7 +559,7 @@ module.exports = function(RED) {
             (!node.brokerConn.enableStoreForward && node.brokerConn.connected);
 
             if (!isOnline) {
-                return;
+                return false;
             }
 
             // A DBIRTH may never precede the NBIRTH of its Edge Node. With a Primary
@@ -514,8 +567,9 @@ module.exports = function(RED) {
             // isOnline above does not account for that - it only tracks buffering. The
             // device would otherwise announce itself under an edge node the host has
             // never seen born.
-            if (!node.brokerConn.nbirthSent) {
-                return;
+            // Nor may it follow the NDEATH, while the connection is being closed.
+            if (!node.brokerConn.nbirthSent || node.brokerConn.deathSent) {
+                return false;
             }
             let readyToSend = Object.keys(this.metrics).every(m => this.latestMetrics.hasOwnProperty(m));
 
@@ -571,8 +625,10 @@ module.exports = function(RED) {
                     this.brokerConn.publish(bMsg, true, done);  // send the message
                     this.birthMessageSend = true;
                     this.emptyBuffer();
+                    return true;
                 }
             }
+            return false;
         }
 
         /**
@@ -630,11 +686,11 @@ module.exports = function(RED) {
 
                     };
                     if (msg.command.hasOwnProperty("node")) {
-                        let rebirthRequired = (msg.command.node.set_name || msg.command.node.set_group) && this.brokerConn.connected;
-   
-                        if (rebirthRequired) {
-                            let msg = this.brokerConn.getDeathPayload();
-                            this.brokerConn.publish(msg, false);
+                        if ((msg.command.node.set_name || msg.command.node.set_group) && this.brokerConn.connected) {
+                            // The will holds the old name and can only be changed by a
+                            // new CONNECT. The deaths are published right away, so still
+                            // under the old name, and the reconnect uses the new one.
+                            this.brokerConn.reconnect();
                         }
                         if (msg.command.node.set_name) {
                             this.brokerConn.eonName = msg.command.node.set_name;
@@ -646,14 +702,6 @@ module.exports = function(RED) {
                             // FIXME: Should we Disconnect here?
                             this.brokerConn.broker = msg.command.node.set_server;
                         }
-                        if (rebirthRequired) {
-                            // Forced: a set_name/set_group changes the node's Sparkplug
-                            // identity, and an NDEATH for the old one has just gone out
-                            // above. The NBIRTH already sent was for a different edge
-                            // node, so the nbirthSent guard must not suppress this one.
-                            this.brokerConn.sendBirth(true);
-                        }
-
                         if (msg.command.node.connect) {
                             if (!this.brokerConn.connected) {
                                 this.brokerConn.manualEoNBirth = false;
@@ -744,7 +792,7 @@ module.exports = function(RED) {
                                 if (isTemplateDef) {
                                     // This is a named-template metric received with its root name.
                                     // A caller may pass the full Template instance value directly.
-                                    m = JSON.parse(JSON.stringify(m));
+                                    m = cloneMetric(m);
                                     if (!m.hasOwnProperty("timestamp")) { m.timestamp = new Date(); }
                                     if (m.timestamp instanceof Date && !isNaN(m.timestamp)) { m.timestamp = m.timestamp.getTime(); }
                                     m.type = "Template";
@@ -754,7 +802,7 @@ module.exports = function(RED) {
                                 }
 
                                 // Clone every metric to make we dont modify the input metric
-                                m = JSON.parse(JSON.stringify(m));
+                                m = cloneMetric(m, dataType);
 
                                 if (!m.hasOwnProperty("value")) {
                                     m.value = null; // the Sparkplug-payload module will create the isNull property
@@ -817,7 +865,9 @@ module.exports = function(RED) {
                                         if (!templateFlatValues.hasOwnProperty(prefix)) {
                                             templateFlatValues[prefix] = {};
                                         }
-                                        templateFlatValues[prefix][subPath] = m.hasOwnProperty("value") ? m.value : null;
+                                        // The member's type is not known here, so leave NaN as it is
+                                        let value = cloneMetric(m, "Double").value;
+                                        templateFlatValues[prefix][subPath] = value === undefined ? null : value;
                                         matched = true;
                                     }
                                 }
@@ -872,7 +922,9 @@ module.exports = function(RED) {
 
                         if (!shouldBuffer && !this.birthMessageSend) {    // Send DBIRTH
                             // Never filtered, a DBIRTH always includes every metric
-                            this.trySendBirth(done);
+                            if (!this.trySendBirth(done)) {
+                                done(); // kept in latestMetrics for the DBIRTH
+                            }
                             return;
                         }
 
@@ -935,6 +987,7 @@ module.exports = function(RED) {
             
            this.subscribe_dcmd();
             this.on('close', function(done) {
+                node.unsubscribe_dcmd();
                 node.brokerConn.deregister(node, done);
             });
         } else {
@@ -1022,7 +1075,7 @@ module.exports = function(RED) {
             let x = this.getItemFromQueue("ddata");
             while(x) { 
                 await new Promise((resolve) => this.publish(x, !this.shouldBuffer, resolve)); 
-                x = this.getItemFromQueue(this.name);
+                x = this.getItemFromQueue("ddata");
             }
         }
 
@@ -1309,6 +1362,9 @@ module.exports = function(RED) {
             if (this.nbirthSent === true && force !== true) {
                 return;
             }
+            if (this.deathSent) { // closing the connection, the next session will birth
+                return;
+            }
             this.nbirthSent = true;
 
             this.seq = 0;
@@ -1399,12 +1455,9 @@ module.exports = function(RED) {
                         }
                     }
                     if (prox && !noproxy) {
-                        var parsedUrl = url.parse(this.brokerurl);
-                        var proxyOpts = url.parse(prox);
-                        // true for wss
-                        proxyOpts.secureEndpoint = parsedUrl.protocol ? parsedUrl.protocol === 'wss:' : true;
-                        // Set Agent for wsOption in MQTT
-                        var agent = new HttpsProxyAgent(proxyOpts);
+                        // Set Agent for wsOption in MQTT. It takes a full URL, but the
+                        // variables are often set to just host:port.
+                        var agent = new HttpsProxyAgent(prox.indexOf("://") === -1 ? "http://" + prox : prox);
                         this.options.wsOptions = {
                             agent: agent
                         }
@@ -1523,11 +1576,32 @@ module.exports = function(RED) {
         };
 
         /**
-         * Deregister a client
-         * @param {object} mqttNode 
-         * @param {function} done 
-         * @returns void
+         * The session is over, so no device is born any more. Without this they would
+         * send DDATA after the NDEATH, or before the NBIRTH of the next session.
          */
+        this.resetDeviceBirths = function() {
+            Object.values(node.users).forEach(user => {
+                if (user.birthMessageSend) {
+                    user.birthMessageSend = false;
+                }
+            });
+        };
+
+        /**
+         * Send the DDEATH of a node that is about to go away, if it is a born device.
+         * @param {object} user a node registered against this broker
+         */
+        this.sendDeviceDeath = function(user) {
+            if (typeof user.sendDDeath === 'function' && user.birthMessageSend) {
+                try {
+                    user.sendDDeath();
+                } catch (e) {
+                    // Best effort - a failed DDEATH must not stop the NDEATH.
+                    node.warn(`Unable to send DDEATH on shutdown: ${e.toString()}`);
+                }
+            }
+        };
+
         /**
          * Publish the DDEATH/NDEATH sequence, then disconnect cleanly.
          *
@@ -1541,9 +1615,9 @@ module.exports = function(RED) {
          * runs first depends on how Node-RED happens to order node shutdown. Hence the
          * deathSent guard: whichever arrives first does the work, the other is a no-op.
          *
-         * DDEATHs are sent centrally rather than from each device's close handler, so
-         * that DDEATH always precedes NDEATH no matter what order the device nodes are
-         * closed in.
+         * The DDEATHs of all devices still registered are sent here, so that DDEATH
+         * always precedes NDEATH no matter what order the nodes are closed in. A device
+         * that is closed before the broker has already sent its own, see deregister().
          *
          * @param {function} [done] optional completion callback
          */
@@ -1561,22 +1635,13 @@ module.exports = function(RED) {
 
             if (!node.client.connected) {
                 node.client.end();
+                // Neither 'connect' nor 'close' clears this for a client that never got
+                // a connection, and connect() does nothing while it is set.
+                node.connecting = false;
                 return finished();
             }
 
-            for (var id in node.users) {
-                if (node.users.hasOwnProperty(id)) {
-                    let user = node.users[id];
-                    if (typeof user.sendDDeath === 'function' && user.birthMessageSend) {
-                        try {
-                            user.sendDDeath();
-                        } catch (e) {
-                            // Best effort - a failed DDEATH must not stop the NDEATH.
-                            node.warn(`Unable to send DDEATH on shutdown: ${e.toString()}`);
-                        }
-                    }
-                }
-            }
+            Object.values(node.users).forEach(node.sendDeviceDeath);
 
             node.publish(node.getDeathPayload(), false, function(err) {
                 // [tck-id-payloads-ndeath-will-message-publisher-disconnect-mqtt50] With
@@ -1598,6 +1663,26 @@ module.exports = function(RED) {
             });
         };
 
+        /**
+         * End the session, with its DDEATHs and NDEATH, and start a new one.
+         */
+        this.reconnect = function() {
+            node.sendDeathsAndDisconnect(function() {
+                // Deferred, so that a caller can change the name after calling this
+                setImmediate(function() {
+                    if (!node.closing && Object.keys(node.users).length > 0) {
+                        node.connect();
+                    }
+                });
+            });
+        };
+
+        /**
+         * Deregister a client
+         * @param {object} mqttNode 
+         * @param {function} done 
+         * @returns void
+         */
         this.deregister = function(mqttNode,done) {
             // done is optional - callers such as the test helper and the node's own
             // close handler may omit it, so never call it unguarded.
@@ -1606,6 +1691,11 @@ module.exports = function(RED) {
                     done();
                 }
             };
+            // The connection stays up when other nodes use it, e.g. when only this device
+            // is redeployed or deleted, so there may be no NDEATH to tell the host.
+            if (node.connected && !node.deathSent) {
+                node.sendDeviceDeath(mqttNode);
+            }
             delete node.users[mqttNode.id];
             if (node.closing) {
                 return finished();
@@ -1662,19 +1752,25 @@ module.exports = function(RED) {
             if (node.manualEoNBirth === true) {
                 return;
             }
-            if (!node.connected && !node.connecting) {
+            // A client that lost its connection keeps trying by itself. A second one with
+            // the same client id would only make them disconnect each other, forever.
+            let isRetrying = node.client && !node.client.disconnecting;
+            if (!node.connected && !node.connecting && !isRetrying) {
                 node.connecting = true;
                 try {
                     this.registerNextWill();
                     node.nbirthSent = false; // new session -> NBIRTH is due again
                     node.deathSent = false;  // ...and its deaths are due again on close
                     node.serverProperties = {};
-                    node.client = mqtt.connect(node.brokerurl ,node.options);
+                    let client = node.client = mqtt.connect(node.brokerurl ,node.options);
                     node.client.setMaxListeners(0);
                     // Register successful connect or reconnect handler
                     node.client.on('connect', function (connack) {
                         node.connecting = false;
                         node.connected = true;
+                        // What the Primary Host said before the connection was lost may no
+                        // longer be true. Its retained STATE message follows shortly.
+                        node.primaryScadaStatus = "OFFLINE";
                         // A failure after a good connection is news again, even if it
                         // happens to be the same error as last time.
                         node.lastConnectionError = null;
@@ -1688,6 +1784,13 @@ module.exports = function(RED) {
                         // Not sure if connect will be called after a reconnect?? Need to check and delete if not needed
                         // Remove any existing listeners before resubscribing to avoid duplicates in the event of a re-connection
                         node.client.removeAllListeners('message');
+
+                        // The node may have been renamed since the last connection
+                        let ncmdTopic = `spBv1.0/${node.deviceGroup}/NCMD/${node.eonName}`;
+                        if (node.ncmdTopic && node.ncmdTopic !== ncmdTopic) {
+                            node.unsubscribe(node.ncmdTopic);
+                        }
+                        node.ncmdTopic = ncmdTopic;
 
                         // Re-subscribe to stored topics
                         for (var s in node.subscriptions) {
@@ -1709,8 +1812,7 @@ module.exports = function(RED) {
 
                         // Subscribe to NCMDs
                         let options = { qos: 0 };
-                        let subscribeTopic = `spBv1.0/${node.deviceGroup}/NCMD/${node.eonName}`;
-                        node.subscribe(subscribeTopic,options,function(topic_,payload_,packet) {
+                        node.subscribe(node.ncmdTopic,options,function(topic_,payload_,packet) {
                             node.handleNCMD(payload_);
                         });
  
@@ -1770,11 +1872,14 @@ module.exports = function(RED) {
                                     // Patch: publish NDEATH when Primary Host goes offline
                                     // Status was only updated if !isStale (handled above), so no need to re-check timestamp here.
                                     var deathPayload = node.getDeathPayload();
-                                    if (deathPayload && node.client && node.client.connected) {
+                                    if (deathPayload && !node.deathSent && node.client && node.client.connected) {
+                                        node.deathSent = true;
+                                        node.resetDeviceBirths();
                                         node.publish(deathPayload, false, function(err) {
                                             node.client.end(false, {}, function() {
                                                 node.connected = false;
-                                                if (typeof node.connect === 'function') {
+                                                // Not if we are being shut down meanwhile
+                                                if (!node.closing && Object.keys(node.users).length > 0) {
                                                     node.connect();
                                                 }
                                             });
@@ -1825,6 +1930,11 @@ module.exports = function(RED) {
                     });
                     // Register disconnect handlers
                     node.client.on('close', function () {
+                        // A client that was replaced says nothing about the current one
+                        if (node.client !== client) {
+                            return;
+                        }
+                        node.resetDeviceBirths();
                         // The session is gone; the next one must birth again.
                         node.nbirthSent = false;
                         if (node.connected) {
@@ -1943,8 +2053,15 @@ module.exports = function(RED) {
                 },
                 ref: ref
             };
+            // Replacing a subscription must also replace its listener, or each message
+            // is handled twice. On a reconnect the stored ones are already listening.
+            let replaced = node.subscriptions[topic][ref];
+            if (replaced && node.client) {
+                node.client.removeListener('message', replaced.handler);
+            }
             node.subscriptions[topic][ref] = sub;
-            if (node.connected) {
+            // When disconnecting, it is subscribed on the next connect
+            if (node.connected && !node.client.disconnecting) {
                 // node.debug(`this.subscribe - registering handler ref ${ref} for ${topic} and subscribing `+JSON.stringify(options)); //TODO: remove
                 node.client.on('message',sub.handler);
                 node.client.subscribe(topic, options);
@@ -1975,7 +2092,7 @@ module.exports = function(RED) {
                 if (Object.keys(sub).length === 0) {
                     delete node.subscriptions[topic];
                     delete node.subscriptionIds[topic];
-                    if (node.connected) {
+                    if (node.connected && !node.client.disconnecting) {
                         node.client.unsubscribe(topic);
                     }
                 }

@@ -12,6 +12,25 @@ Added:
 - The device dialog opens faster for devices with thousands of metrics.
 
 Fixed:
+- **Only the first message buffered by the *mqtt sparkplug out* node was sent** when the
+  Primary Host came online. The rest stayed in the queue.
+- **`Bytes` metrics given as a `Buffer` were sent empty.** Typed arrays, `BigInt`s, and `NaN`
+  or `Infinity` in `Float` and `Double` metrics are now also sent as given.
+- **The node could stay offline until a restart** if the broker was unreachable and the only
+  device was redeployed.
+- Devices no longer send DDATA after the NDEATH when the Primary Host goes offline, or before
+  the NBIRTH after a reconnect. With Store Forward, data is buffered after a reconnect until
+  the Primary Host is known to be online.
+- **Redeploying or deleting a single device** now sends its DDEATH, and no longer outputs
+  each following DCMD twice.
+- **Renaming the Edge Node** (`set_name` or `set_group`) now reconnects. Before, the NDEATH
+  registered with the broker kept the old name, and Rebirth commands were only handled for
+  the old name. As with any new connection, `bdSeq` is incremented.
+- A Rebirth command is no longer handled twice after a reconnect.
+- The `connect` command no longer starts a second client while the node is reconnecting. The
+  two kept disconnecting each other.
+- **`ws://` and `wss://` brokers could not be used with `http_proxy` set**: the broker node
+  failed with "HttpsProxyAgent is not a constructor".
 - After buffered data had been sent, the next REBIRTH marked the current values in the
   DBIRTH as historical.
 - **A metric using a template the broker no longer has was turned into an `Int8`** by
