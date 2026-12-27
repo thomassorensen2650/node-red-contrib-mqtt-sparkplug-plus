@@ -171,7 +171,11 @@ msg = {
         <h4>DCMD</h4>
         <p>NCMDs will be send to the node output port.</p>
         <h4>DDEATH</h4>
-        <p>DDEATH can be sending msg.command.device.death = true</p>    
+        <p>DDEATH can be sending msg.command.device.death = true</p>
+
+    <h3>Report by Exception</h3>
+    <p>Select <i>Only send changed metrics</i> to leave metrics out of DDATA when their value, type and properties are the same as last sent. A new timestamp alone is not a change, and nothing is published if no metrics changed. Only the changed members of a Template are sent.</p>
+    <p>DBIRTH always includes all metrics, and metrics with <code>isHistorical</code> set to <code>true</code> are always sent.</p>
 </script>
 
 <script type="text/html" data-help-name="mqtt sparkplug in">

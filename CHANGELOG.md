@@ -1,12 +1,19 @@
-### Unreleased : array datatypes, CSV import
+### Unreleased : Report by Exception, CSV import, array datatypes
 
 Added:
+- **Report by Exception (#14).** A new option on the device node, *Only send changed
+  metrics*, leaves metrics out of DDATA (and the Store Forward queue) when their value,
+  type and properties are the same as last sent. Template Instances are compared per
+  member. DBIRTH always includes all metrics, and historical metrics are always sent. Off
+  by default, so existing flows are unchanged.
 - **Import and export device metrics as CSV (#51)**, from the Metrics tab of the device
   node. Accepts comma, semicolon and tab separated files with a name and a data type (or
   template name) per row. A file with invalid rows is refused with the line numbers.
 - The device dialog opens faster for devices with thousands of metrics.
 
 Fixed:
+- After buffered data had been sent, the next REBIRTH marked the current values in the
+  DBIRTH as historical.
 - **A metric using a template the broker no longer has was turned into an `Int8`** by
   opening the device and pressing Done. The template name is now kept, and shown as
   missing.

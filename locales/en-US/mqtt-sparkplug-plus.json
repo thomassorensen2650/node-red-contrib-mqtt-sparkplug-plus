@@ -46,6 +46,7 @@
             "add-template" : "Add Template",
             "birthImmediately" : "Send Birth Immediately",
             "bufferDevice" : "Store Forward when not connected",
+            "reportByException" : "Only send changed metrics (Report by Exception)",
             "storeforward": "Store Forward when primary application is offline",
             "primaryScada" : "Primary Host ID",
             "manualEoNBirth" : "Do not connect automaticly",
@@ -82,6 +83,7 @@
             "device": "Tip: Use '/' to group related metrics e.g. Machine1/Speed",
             "sparkplugformat": "Topic format: namespace/group_id/message_type/edge_node_id/[device_id]",
             "birthImmediately" : "The Send Birth Immediately option will send device online (DBIRTH) with NULL values as soon as node-red starts up.",
+            "reportByException" : "Metrics are left out of DDATA when their value, type and properties are the same as last sent. DBIRTH always includes all metrics.",
             "templates": "Template Definitions are published in NBIRTH. Devices can reference them by name as a metric type.",
             "missingTemplate": "The selected broker has no template named '__name__'",
             "mqtt5Session": "Clean Start and a Session Expiry Interval of 0 are required of a Sparkplug Edge Node and are set automatically, so they are not offered as settings."
