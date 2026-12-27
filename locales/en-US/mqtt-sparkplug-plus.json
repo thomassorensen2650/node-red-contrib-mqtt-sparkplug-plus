@@ -49,7 +49,32 @@
             "reportByException" : "Only send changed metrics (Report by Exception)",
             "storeforward": "Store Forward when primary application is offline",
             "primaryScada" : "Primary Host ID",
-            "manualEoNBirth" : "Do not connect automaticly"
+            "manualEoNBirth" : "Do not connect automaticly",
+            "importCsv" : "Import CSV",
+            "exportCsv" : "Export CSV"
+        },
+        "csv": {
+            "imported": "Imported __number__ metrics from __file__",
+            "empty": "No metrics found in __file__",
+            "unreadable": "Unable to read __file__",
+            "failed": "Nothing was imported from __file__. Correct the following and try again:",
+            "line": "Line __line__: __error__",
+            "moreErrors": "... and __number__ more",
+            "confirm": "__file__ contains __number__ metrics. The device already has __current__.",
+            "confirmMerge": "Merge: add __added__ new metrics and change the type of __changed__ existing metrics",
+            "confirmReplace": "Replace all: remove the current metrics first",
+            "merge": "Merge",
+            "replace": "Replace all",
+            "cancel": "Cancel",
+            "close": "Close",
+            "errors": {
+                "missing-name": "the name is missing",
+                "missing-type": "'__value__' has no data type",
+                "unknown-type": "'__value__' is not a data type, or a template of the selected broker",
+                "duplicate": "'__value__' is listed more than once",
+                "line-break": "the name '__value__' contains a line break",
+                "unterminated-quote": "the quote opened here is never closed"
+            }
         },
         "tip": {
             "storeforward" : "all the buffered values will be kept in memory. Do not use this for high thoughput applications.",
@@ -60,6 +85,7 @@
             "birthImmediately" : "The Send Birth Immediately option will send device online (DBIRTH) with NULL values as soon as node-red starts up.",
             "reportByException" : "Metrics are left out of DDATA when their value, type and properties are the same as last sent. DBIRTH always includes all metrics.",
             "templates": "Template Definitions are published in NBIRTH. Devices can reference them by name as a metric type.",
+            "missingTemplate": "The selected broker has no template named '__name__'",
             "mqtt5Session": "Clean Start and a Session Expiry Interval of 0 are required of a Sparkplug Edge Node and are set automatically, so they are not offered as settings."
         },
         "tabs-label": {

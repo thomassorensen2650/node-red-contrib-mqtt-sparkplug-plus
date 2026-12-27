@@ -671,6 +671,7 @@
 </script>
 
 <!-- Sparkplug device -->
+<script src="resources/node-red-contrib-mqtt-sparkplug-plus/metrics-csv.js"></script>
 <script type="text/html" data-template-name="mqtt sparkplug device">
 
     <div class="form-row">
@@ -689,6 +690,11 @@
         <div id="mqtt-device-tab-metrics" style="display:none">
             <div class="form-row sparkplug-input-metric-row" id="sparkplug-input-metric-container-row">
                 <ol id="sparkplug-input-metric-container"></ol>
+            </div>
+            <div class="form-row">
+                <button type="button" class="red-ui-button red-ui-button-small" id="sparkplug-metrics-import"><i class="fa fa-upload"></i> <span data-i18n="mqtt-sparkplug-plus.label.importCsv"></span></button>
+                <button type="button" class="red-ui-button red-ui-button-small" id="sparkplug-metrics-export"><i class="fa fa-download"></i> <span data-i18n="mqtt-sparkplug-plus.label.exportCsv"></span></button>
+                <input type="file" id="sparkplug-metrics-file" accept=".csv,.tsv,.txt,text/csv" style="display:none">
             </div>
 
             <div class="form-tips"><span data-i18n="mqtt-sparkplug-plus.tip.device"></span></div>
@@ -740,6 +746,11 @@
 
             if (name) {
                 _metrics[name] = { dataType : dt};
+                // Not editable here, but must survive the dialog.
+                var properties = item.data("data").properties;
+                if (properties) {
+                    _metrics[name].properties = properties;
+                }
             }
         });
         return _metrics;
@@ -747,6 +758,168 @@
 
     var primitiveTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String",
         "Int8Array", "Int16Array", "Int32Array", "Int64Array", "UInt8Array", "UInt16Array", "UInt32Array", "UInt64Array", "FloatArray", "DoubleArray", "BooleanArray", "StringArray", "DateTimeArray", "Unknown"];
+
+    /**
+     * Names of the templates defined on a broker config node.
+     * @param {String} brokerId
+     */
+    function getTemplateNames(brokerId) {
+        var names = [];
+        var broker = brokerId && RED.nodes.node(brokerId);
+        ((broker && broker.templates) || []).forEach(function(t) {
+            try {
+                var tv = typeof t === "string" ? JSON.parse(t) : t;
+                if (tv && tv.name) {
+                    names.push(tv.name);
+                }
+            } catch(e) { /* skip malformed */ }
+        });
+        return names;
+    }
+
+    /** Build the type dropdown of a metric row. */
+    function buildTypeSelect(templateNames) {
+        var select = $('<select/>', {
+            style: "width:110px; margin-left: 5px; text-align: center;",
+            class: "sparkplug-input-metric-dateType"
+        });
+        function addGroup(label, types) {
+            var group = $('<optgroup/>', { label: label }).appendTo(select);
+            types.forEach(function(t) { $('<option/>').val(t).text(t).appendTo(group); });
+        }
+        addGroup("Datatypes", primitiveTypes);
+        // Template names come directly from the broker config, no underscore prefix
+        // needed; the name IS the dataType reference.
+        if (templateNames.length > 0) {
+            addGroup("Templates", templateNames);
+        }
+        return select;
+    }
+
+    // Problems listed when an import is refused, before the rest is just counted.
+    var MAX_IMPORT_ERRORS = 10;
+
+    /**
+     * Wire up the CSV import and export buttons.
+     * @param {Function} _              translates a key below "mqtt-sparkplug-plus."
+     * @param {Function} getTemplates   returns the template names that can be used as a type
+     * @param {Function} setMetrics     replaces the rows of the metric list
+     */
+    function setupCsv(_, getTemplates, setMetrics) {
+
+        function getMetrics() {
+            return Object.entries(getMetricsList()).map(function(e) {
+                return { name: e[0], dataType: e[1].dataType, properties: e[1].properties };
+            });
+        }
+
+        // File and metric names come from the user's file, so only ever add them as text.
+        function dialog(type, message, details, buttons) {
+            var content = $("<div/>").append($("<p/>").text(message));
+            if (details.length) {
+                var list = $("<ul/>").appendTo(content);
+                details.forEach(function(d) { $("<li/>").text(d).appendTo(list); });
+            }
+            var notification = RED.notify(content, {
+                type: type,
+                modal: true,
+                fixed: true,
+                buttons: buttons.map(function(b) {
+                    return {
+                        text: b.text,
+                        class: b.primary ? "primary" : "",
+                        click: function() {
+                            notification.close();
+                            if (b.click) b.click();
+                        }
+                    };
+                })
+            });
+        }
+
+        function importFile(fileName, buffer) {
+            var csv = SparkplugMetricsCsv;
+            var result = csv.parse(csv.decode(buffer), primitiveTypes, getTemplates());
+            var imported = result.metrics;
+
+            if (result.errors.length) {
+                var details = result.errors.slice(0, MAX_IMPORT_ERRORS).map(function(e) {
+                    return _("csv.line", { line: e.line, error: _("csv.errors." + e.code, { value: e.value }) });
+                });
+                if (result.errors.length > MAX_IMPORT_ERRORS) {
+                    details.push(_("csv.moreErrors", { number: result.errors.length - MAX_IMPORT_ERRORS }));
+                }
+                dialog("error", _("csv.failed", { file: fileName }), details, [{ text: _("csv.close"), primary: true }]);
+                return;
+            }
+            if (!imported.length) {
+                RED.notify($("<p/>").text(_("csv.empty", { file: fileName })), "warning");
+                return;
+            }
+
+            function apply(metrics) {
+                setMetrics(metrics);
+                RED.notify($("<p/>").text(_("csv.imported", { number: imported.length, file: fileName })), "success");
+            }
+
+            var current = getMetrics();
+            if (!current.length) {
+                apply(imported);
+                return;
+            }
+
+            // Existing metrics keep their position, new ones are added at the end.
+            var merged = new Map(current.map(function(m) { return [m.name, m]; }));
+            var changed = 0;
+            imported.forEach(function(m) {
+                var existing = merged.get(m.name);
+                if (existing) {
+                    if (existing.dataType !== m.dataType) changed++;
+                    // The file has no properties, so it does not say to remove them.
+                    m.properties = existing.properties;
+                }
+                merged.set(m.name, m);
+            });
+            var added = merged.size - current.length;
+
+            dialog("warning", _("csv.confirm", { number: imported.length, file: fileName, current: current.length }), [
+                _("csv.confirmMerge", { added: added, changed: changed }),
+                _("csv.confirmReplace")
+            ], [
+                { text: _("csv.cancel") },
+                { text: _("csv.replace"), click: function() { apply(imported); } },
+                { text: _("csv.merge"), primary: true, click: function() { apply(Array.from(merged.values())); } }
+            ]);
+        }
+
+        $("#sparkplug-metrics-import").on("click", function(evt) {
+            evt.preventDefault();
+            $("#sparkplug-metrics-file").trigger("click");
+        });
+
+        $("#sparkplug-metrics-file").on("change", function() {
+            var file = this.files[0];
+            if (!file) return;
+            var reader = new FileReader();
+            reader.onload = function() { importFile(file.name, reader.result); };
+            reader.onerror = function() {
+                RED.notify($("<p/>").text(_("csv.unreadable", { file: file.name })), "error");
+            };
+            reader.readAsArrayBuffer(file);
+            this.value = ""; // so that picking the same file again fires another change
+        });
+
+        $("#sparkplug-metrics-export").on("click", function(evt) {
+            evt.preventDefault();
+            // Excel only recognizes UTF-8 by its BOM
+            var blob = new Blob(["\uFEFF" + SparkplugMetricsCsv.stringify(getMetrics())], { type: "text/csv;charset=utf-8" });
+            var url = URL.createObjectURL(blob);
+            var link = $("<a/>", { href: url, download: ($("#node-input-name").val() || "metrics") + ".csv" }).appendTo("body");
+            link[0].click();
+            link.remove();
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+        });
+    }
 
     RED.nodes.registerType('mqtt sparkplug device',{
         category: 'network',
@@ -773,12 +946,6 @@
 
             var that = this;
 
-            // Resolve broker connection BEFORE the editableList is set up so that
-            // the addItem callback can read brokerConn.templates.
-            if (this.broker) {
-                this.brokerConn = RED.nodes.node(this.broker);
-            }
-
             var tabs = RED.tabs.create({
                 id: "node-mqtt-device-tabs",
                 onchange: function(tab) {
@@ -798,17 +965,7 @@
             });
 
             // Collect template names from the broker config for the type dropdown
-            var templateNames = [];
-            if (that.brokerConn && that.brokerConn.templates) {
-                that.brokerConn.templates.forEach(function(t) {
-                    try {
-                        var tv = typeof t === "string" ? JSON.parse(t) : t;
-                        if (tv && tv.name) {
-                            templateNames.push(tv.name);
-                        }
-                    } catch(e) { /* skip malformed */ }
-                });
-            }
+            var typeSelect = buildTypeSelect(getTemplateNames(this.broker));
 
             // Setup metrics list
             var metricsList = $("#sparkplug-input-metric-container").editableList( {
@@ -827,41 +984,38 @@
                         type: "text"
                     }).appendTo(fmoduleSpan).val(opt.name || "");
 
-                    var selectField = $('<select/>',{
-                        style:"width:110px; margin-left: 5px; text-align: center;",
-                        class : "sparkplug-input-metric-dateType"
-                    }).appendTo(row);
-
-                    var group0 = $('<optgroup/>', { label: "Datatypes" }).appendTo(selectField);
-
-                    primitiveTypes.forEach(function(d) {
-                        var option = $("<option></option>").val(d).text(d);
-                        group0.append(option);
-                        if (d === opt.dataType || (Object.keys(opt).length === 0 && d === "Int32")) {
-                            option.attr('selected','selected');
-                        }
-                    });
-
-                    // Templates optgroup — names come directly from the broker config,
-                    // no underscore prefix needed; the name IS the dataType reference.
-                    if (templateNames.length > 0) {
-                        var group1 = $('<optgroup/>', { label: "Templates" }).appendTo(selectField);
-                        templateNames.forEach(function(tName) {
-                            var option = $("<option></option>").val(tName).text(tName);
-                            if (tName === opt.dataType) {
-                                option.attr('selected','selected');
-                            }
-                            group1.append(option);
-                        });
+                    // Copied rather than built per row: a device can have thousands of metrics.
+                    var selectField = typeSelect.clone().appendTo(row);
+                    var dataType = Object.keys(opt).length === 0 ? "Int32" : (opt.dataType || primitiveTypes[0]);
+                    selectField.val(dataType);
+                    if (selectField[0].selectedIndex === -1) {
+                        // A template the broker no longer has. Keep it, or the <select>
+                        // silently falls back to the first datatype and Done saves that.
+                        $('<option/>').val(dataType).text("\u26A0 " + dataType).appendTo(selectField);
+                        selectField.val(dataType)
+                            .attr("title", that._("mqtt-sparkplug-plus.tip.missingTemplate", { name: dataType }))
+                            .one("change", function() { $(this).removeAttr("title"); });
                     }
                 }
             });
 
             var metrics = this.metrics || {};
-            for (const [key, value] of Object.entries(metrics)) {
-                value["name"] = key;
-                metricsList.editableList('addItem', value);
-            }
+            metricsList.editableList('addItems', Object.entries(metrics).map(function(e) {
+                return { name: e[0], dataType: e[1].dataType, properties: e[1].properties };
+            }));
+
+            setupCsv(function(key, options) {
+                return that._("mqtt-sparkplug-plus." + key, options);
+            }, function() {
+                // The broker may have been changed, or its templates edited, since the
+                // dialog was opened. Rows added from here on offer the same names.
+                var names = getTemplateNames($("#node-input-broker").val());
+                typeSelect = buildTypeSelect(names);
+                return names;
+            }, function(metrics) {
+                metricsList.editableList('empty');
+                metricsList.editableList('addItems', metrics);
+            });
         },
         oneditsave: function() {
             var node = this;
