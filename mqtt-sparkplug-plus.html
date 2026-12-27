@@ -710,6 +710,14 @@
             </div>
             <div class="form-tips"><span data-i18n="mqtt-sparkplug-plus.tip.birthImmediately"></span></div>
 
+            <!-- UI for Report by Exception -->
+            <div class="form-row" style="margin-top: 12px;">
+                <label for="node-input-reportByException" style="width:70%">
+                    <input type="checkbox" id="node-input-reportByException" style="display:inline-block; width:22px; vertical-align:top;"><span data-i18n="mqtt-sparkplug-plus.label.reportByException"></span>
+                </label>
+            </div>
+            <div class="form-tips"><span data-i18n="mqtt-sparkplug-plus.tip.reportByException"></span></div>
+
         </div>
 
     </div>
@@ -747,7 +755,8 @@
             metrics: {value:{}, required:true },
             broker: {type:"mqtt-sparkplug-broker", required:true},
             birthImmediately: {value: false},
-            bufferDevice: {value: false}
+            bufferDevice: {value: false},
+            reportByException: {value: false}
         },
 
         color:"#2181a6",

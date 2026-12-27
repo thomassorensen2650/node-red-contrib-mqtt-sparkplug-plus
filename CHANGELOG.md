@@ -1,6 +1,15 @@
-### Unreleased : array datatypes
+### Unreleased : Report by Exception, array datatypes
+
+Added:
+- **Report by Exception (#14).** A new option on the device node, *Only send changed
+  metrics*, leaves metrics out of DDATA (and the Store Forward queue) when their value,
+  type and properties are the same as last sent. Template Instances are compared per
+  member. DBIRTH always includes all metrics, and historical metrics are always sent. Off
+  by default, so existing flows are unchanged.
 
 Fixed:
+- After buffered data had been sent, the next REBIRTH marked the current values in the
+  DBIRTH as historical.
 - **Array metrics could not be used (#102).** The Sparkplug B 3.0 array datatypes
   (`Int8Array` ... `DateTimeArray`) were missing from the device node's datatype lists,
   so a definition using one was refused with "Invalid datatype StringArray" (or, from the
