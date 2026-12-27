@@ -967,9 +967,15 @@
 
                     // Copied rather than built per row: a device can have thousands of metrics.
                     var selectField = typeSelect.clone().appendTo(row);
-                    selectField.val(Object.keys(opt).length === 0 ? "Int32" : opt.dataType);
+                    var dataType = Object.keys(opt).length === 0 ? "Int32" : (opt.dataType || primitiveTypes[0]);
+                    selectField.val(dataType);
                     if (selectField[0].selectedIndex === -1) {
-                        selectField[0].selectedIndex = 0;
+                        // A template the broker no longer has. Keep it, or the <select>
+                        // silently falls back to the first datatype and Done saves that.
+                        $('<option/>').val(dataType).text("\u26A0 " + dataType).appendTo(selectField);
+                        selectField.val(dataType)
+                            .attr("title", that._("mqtt-sparkplug-plus.tip.missingTemplate", { name: dataType }))
+                            .one("change", function() { $(this).removeAttr("title"); });
                     }
                 }
             });
