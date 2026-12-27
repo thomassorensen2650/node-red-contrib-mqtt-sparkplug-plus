@@ -738,6 +738,11 @@
 
             if (name) {
                 _metrics[name] = { dataType : dt};
+                // Not editable here, but must survive the dialog.
+                var properties = item.data("data").properties;
+                if (properties) {
+                    _metrics[name].properties = properties;
+                }
             }
         });
         return _metrics;
@@ -796,7 +801,7 @@
 
         function getMetrics() {
             return Object.entries(getMetricsList()).map(function(e) {
-                return { name: e[0], dataType: e[1].dataType };
+                return { name: e[0], dataType: e[1].dataType, properties: e[1].properties };
             });
         }
 
@@ -859,7 +864,12 @@
             var merged = new Map(current.map(function(m) { return [m.name, m]; }));
             var changed = 0;
             imported.forEach(function(m) {
-                if (merged.has(m.name) && merged.get(m.name).dataType !== m.dataType) changed++;
+                var existing = merged.get(m.name);
+                if (existing) {
+                    if (existing.dataType !== m.dataType) changed++;
+                    // The file has no properties, so it does not say to remove them.
+                    m.properties = existing.properties;
+                }
                 merged.set(m.name, m);
             });
             var added = merged.size - current.length;
@@ -982,7 +992,7 @@
 
             var metrics = this.metrics || {};
             metricsList.editableList('addItems', Object.entries(metrics).map(function(e) {
-                return { name: e[0], dataType: e[1].dataType };
+                return { name: e[0], dataType: e[1].dataType, properties: e[1].properties };
             }));
 
             setupCsv(function(key, options) {

@@ -114,7 +114,7 @@ Machine1/Motor,MotorType
 - Columns can be separated by commas, semicolons or tabs, so files saved by Excel work in any locale.
 - The data type is one of the types in the type dropdown, or the name of a [template](#templates-udts) on the selected broker. Upper/lower case only matters for template names.
 - If a row is not valid (e.g. an unknown data type or a duplicate name), nothing is imported and the problems are listed by line number.
-- If the device already has metrics, you can choose to **merge** (update the types of existing metrics and add the new ones) or **replace all**.
+- If the device already has metrics, you can choose to **merge** (update the types of existing metrics and add the new ones) or **replace all**. Metric properties are not part of the file; metrics that are in both keep the ones they have.
 
 The import only changes the open dialog: press **Done** to keep it, or **Cancel** to discard it.
 

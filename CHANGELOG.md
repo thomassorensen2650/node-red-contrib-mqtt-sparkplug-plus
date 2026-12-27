@@ -10,6 +10,8 @@ Fixed:
 - **A metric using a template the broker no longer has was turned into an `Int8`** by
   opening the device and pressing Done. The template name is now kept, and shown as
   missing.
+- Metric `properties` (e.g. engineering units) in a flow are no longer removed by opening
+  the device and pressing Done.
 - **Array metrics could not be used (#102).** The Sparkplug B 3.0 array datatypes
   (`Int8Array` ... `DateTimeArray`) were missing from the device node's datatype lists,
   so a definition using one was refused with "Invalid datatype StringArray" (or, from the
