@@ -16,6 +16,7 @@
 
 const { encodePayload: libEncodePayload } = require("sparkplug-payload/lib/sparkplugbpayload");
 const sparkplugArrays = require("./sparkplug-array-types");
+const { isDeepStrictEqual } = require("util");
 
 module.exports = function(RED) {
     "use strict";
@@ -183,6 +184,75 @@ module.exports = function(RED) {
         return re.test(t);
     }
 
+    // ── Report by Exception ──────────────────────────────────────────────────
+    // A "report" is a snapshot of what the host was last told about a metric. For a
+    // Template Instance it holds one report per member, because a DDATA message may
+    // carry only some of them.
+
+    /**
+     * @param {object} metric a metric as it is about to be published
+     * @returns {object} report, sharing no objects with the metric
+     */
+    function createReport(metric) {
+        // Copied, because a flow may keep an object (e.g. a DataSet), modify it and
+        // send it again. It would then be compared with itself.
+        let copy = v => (v !== null && typeof v === "object") ? RED.util.cloneMessage(v) : v;
+        let report = { type: metric.type, properties: copy(metric.properties) };
+
+        if (metric.type === "Template" && metric.value && Array.isArray(metric.value.metrics)) {
+            report.instance = copy({
+                templateRef: metric.value.templateRef,
+                version: metric.value.version,
+                parameters: metric.value.parameters
+            });
+            report.members = new Map(metric.value.metrics.map(m => [m.name, createReport(m)]));
+        } else {
+            report.value = metric.value === undefined ? null : copy(metric.value);
+        }
+        return report;
+    }
+
+    /**
+     * @returns {boolean} true if both reports are Template Instances that differ at most
+     *                    in their members, so that they can be compared member by member
+     */
+    function isSameInstance(a, b) {
+        return !!a.members && !!b.members &&
+            isDeepStrictEqual([a.type, a.properties, a.instance], [b.type, b.properties, b.instance]);
+    }
+
+    /**
+     * @param {object} metric metric to publish
+     * @param {object} [last] what was last reported for it
+     * @returns {object|null} the metric, a copy without the unchanged Template members, or
+     *                        null if nothing changed
+     */
+    function getChangedPart(metric, last) {
+        let report = createReport(metric);
+        if (!last || !isSameInstance(report, last)) {
+            return isDeepStrictEqual(report, last) ? null : metric;
+        }
+        let members = metric.value.metrics
+            .map(m => getChangedPart(m, last.members.get(m.name)))
+            .filter(m => m !== null);
+        if (members.length === 0) {
+            return null;
+        }
+        return Object.assign({}, metric, { value: Object.assign({}, metric.value, { metrics: members }) });
+    }
+
+    /**
+     * @returns {object} `report`, plus the Template members only known from `last`
+     */
+    function mergeReport(last, report) {
+        if (!last || !isSameInstance(report, last)) {
+            return report;
+        }
+        let members = new Map(last.members);
+        report.members.forEach((m, name) => members.set(name, mergeReport(last.members.get(name), m)));
+        return Object.assign({}, report, { members: members });
+    }
+
     function MQTTSparkplugDeviceNode(n) {
         RED.nodes.createNode(this,n);
         this.dataTypes = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Double", "Boolean", "DateTime", "UUID", "DataSet", "Bytes", "String"]
@@ -195,6 +265,10 @@ module.exports = function(RED) {
         this.metrics = n.metrics || {};
         this.birthMessageSend = false;
         this.birthImmediately = n.birthImmediately || false;
+        this.reportByException = n.reportByException || false;
+        // What the host was last told about each metric (name → report). Not the same as
+        // latestMetrics, which also holds values that were received but never sent.
+        this.lastReported = new Map();
         this.dcmdTopic = ""; // Used to store the topic for DCMD
         this.inflatedMetrics = {};
         this.shouldBuffer = true; // hardcoded / Devices always buffers
@@ -319,7 +393,9 @@ module.exports = function(RED) {
         this.emptyBuffer = async function() {
             let x = this.brokerConn.getItemFromQueue(this.name);
             while(x) { 
-                x.forEach(s=> s.isHistorical = true);
+                // Flag copies: latestMetrics holds these same objects, and the next DBIRTH
+                // would otherwise announce its current values as historical.
+                x = x.map(s => Object.assign({}, s, { isHistorical: true }));
                 let dMsg = this.brokerConn.createMsg(this.name, "DDATA", x, f => {});
                 if (dMsg) {
                     await new Promise((resolve) => this.brokerConn.publish(dMsg, !this.shouldBuffer, resolve)); 
@@ -327,6 +403,41 @@ module.exports = function(RED) {
                 x = this.brokerConn.getItemFromQueue(this.name);
             }            
         }
+
+        /**
+         * Report by Exception: drop everything the host already knows.
+         *
+         * lastReported is not updated here but by the returned commit function, to be
+         * called once the metrics are encoded or queued. A message that fails to encode
+         * must not cause its values to be seen as reported.
+         *
+         * @param {Array} metrics metrics to publish
+         * @returns {{metrics: Array, commit: function}}
+         */
+        this.filterUnchanged = function(metrics) {
+            if (!node.reportByException) {
+                return { metrics: metrics, commit: () => {} };
+            }
+            // The same metric may occur more than once in a message, so each one is
+            // compared with the one before it.
+            let reported = new Map();
+            let changed = [];
+            metrics.forEach(m => {
+                // Historical metrics don't affect the current value in the host.
+                if (m.isHistorical) {
+                    changed.push(m);
+                    return;
+                }
+                let last = reported.get(m.name) || node.lastReported.get(m.name);
+                let part = getChangedPart(m, last);
+                if (part !== null) {
+                    changed.push(part);
+                    reported.set(m.name, mergeReport(last, createReport(part)));
+                }
+            });
+            return { metrics: changed, commit: () => reported.forEach((r, name) => node.lastReported.set(name, r)) };
+        };
+
         /**
          * 
          * @returns the DCMD (Device command) topic for this Devive 
@@ -412,6 +523,7 @@ module.exports = function(RED) {
             let hasMetrics = Object.keys(this.metrics).length > 0;
             if (readyToSend && hasMetrics) {
                 let birthMetrics = [];
+                let reported = new Map();
                 let templates = [];
                 try { templates = node.brokerConn.getTemplates(); } catch(e) {}
                 let ts = Date.now();
@@ -441,6 +553,13 @@ module.exports = function(RED) {
                         lv.properties = value.properties;
                     }
                     birthMetrics.push(lv);
+
+                    if (node.reportByException && !lv.isHistorical) {
+                        // Properties from the definition are only sent in the DBIRTH. They
+                        // are left out, or every DDATA would seem to have removed them.
+                        let own = value.hasOwnProperty("properties") ? { properties: undefined } : {};
+                        reported.set(key, createReport(Object.assign({}, lv, own)));
+                    }
                 }
                 // Same ts the metrics above were stamped with: the payload timestamp
                 // then denotes when the birth was assembled rather than the instant
@@ -448,6 +567,7 @@ module.exports = function(RED) {
                 // strictly earlier than the moment a subscriber receives it.
                 let bMsg = node.brokerConn.createMsg(this.name, "DBIRTH", birthMetrics, f => {}, ts);
                 if(bMsg) {
+                    this.lastReported = reported;
                     this.brokerConn.publish(bMsg, true, done);  // send the message
                     this.birthMessageSend = true;
                     this.emptyBuffer();
@@ -750,21 +870,30 @@ module.exports = function(RED) {
                         var shouldBuffer = (this.brokerConn.enableStoreForward && this.brokerConn.primaryScadaStatus !== "ONLINE") ||
                                                 (!this.brokerConn.connected && this.bufferDevice);
 
-                        if (shouldBuffer) {    
-                                               
+                        if (!shouldBuffer && !this.birthMessageSend) {    // Send DBIRTH
+                            // Never filtered, a DBIRTH always includes every metric
+                            this.trySendBirth(done);
+                            return;
+                        }
+
+                        let report = this.filterUnchanged(_metrics);
+                        if (report.metrics.length === 0) { // Nothing (new) to tell
+                            done();
+                        }
+                        else if (shouldBuffer) {
                             // Timestamps are required on historical metrics
-                            _metrics.forEach(m=>{
+                            report.metrics.forEach(m=>{
                                 if (!m.timestamp) {
                                     m.timestamp = Date.now();
                                 }
                             })
-                            this.brokerConn.addItemToQueue(this.name, _metrics);
+                            this.brokerConn.addItemToQueue(this.name, report.metrics);
+                            report.commit();
                         }
-                        else if (!this.birthMessageSend) {    // Send DBIRTH
-                            this.trySendBirth(done);
-                        }else if (_metrics.length > 0) { // SEND DDATA
-                            let dMsg = this.brokerConn.createMsg(this.name, "DDATA", _metrics, f => {});
+                        else { // SEND DDATA
+                            let dMsg = this.brokerConn.createMsg(this.name, "DDATA", report.metrics, f => {});
                             if (dMsg) {
+                                report.commit();
                                 this.brokerConn.publish(dMsg, !this.shouldBuffer, done); 
                             }
                         }

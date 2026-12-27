@@ -27,6 +27,7 @@ The following message types can be implemented by the user:
 The following sparkplug featues can also be handled by the node:
 * [Primary Host](#primary-host-destination) — withhold NBIRTH until a nominated host is ONLINE
 * Store Forward — buffer data while that host is offline
+* Report by Exception — only send metrics that changed
 * [MQTT 3.1.1 or MQTT 5.0](#protocol-mqtt-311-or-50)
 * Compression
 * Metric Alias
@@ -132,6 +133,22 @@ msg = {
 ```
 
 _If the definition set set after the NBIRTH has been sent, them a REBIRTH is issued to notify clients about the new definition._
+
+### Report by Exception
+
+Enable **Only send changed metrics (Report by Exception)** on the *Advanced* tab of the
+device node to leave out metrics that did not change, instead of filtering them in the
+flow. The Sparkplug specification recommends this, and it can reduce traffic a lot.
+
+- A metric is sent when its value, type or properties (e.g. quality) differ from what was
+  last sent. A new timestamp alone is not a change.
+- A message without any changes is not published at all.
+- Template Instances are compared per member, so only the changed members are sent.
+- DBIRTH always includes all metrics, with the last received values and timestamps.
+- Metrics with `isHistorical` set to `true` are always sent.
+- With Store Forward, only changes are buffered.
+
+The option is off by default, and does not affect the *mqtt sparkplug out* node.
 
 ### Primary Host (Destination)
 
