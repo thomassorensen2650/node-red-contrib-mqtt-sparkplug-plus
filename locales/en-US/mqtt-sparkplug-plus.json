@@ -48,7 +48,32 @@
             "bufferDevice" : "Store Forward when not connected",
             "storeforward": "Store Forward when primary application is offline",
             "primaryScada" : "Primary Host ID",
-            "manualEoNBirth" : "Do not connect automaticly"
+            "manualEoNBirth" : "Do not connect automaticly",
+            "importCsv" : "Import CSV",
+            "exportCsv" : "Export CSV"
+        },
+        "csv": {
+            "imported": "Imported __number__ metrics from __file__",
+            "empty": "No metrics found in __file__",
+            "unreadable": "Unable to read __file__",
+            "failed": "Nothing was imported from __file__. Correct the following and try again:",
+            "line": "Line __line__: __error__",
+            "moreErrors": "... and __number__ more",
+            "confirm": "__file__ contains __number__ metrics. The device already has __current__.",
+            "confirmMerge": "Merge: add __added__ new metrics and change the type of __changed__ existing metrics",
+            "confirmReplace": "Replace all: remove the current metrics first",
+            "merge": "Merge",
+            "replace": "Replace all",
+            "cancel": "Cancel",
+            "close": "Close",
+            "errors": {
+                "missing-name": "the name is missing",
+                "missing-type": "'__value__' has no data type",
+                "unknown-type": "'__value__' is not a data type, or a template of the selected broker",
+                "duplicate": "'__value__' is listed more than once",
+                "line-break": "the name '__value__' contains a line break",
+                "unterminated-quote": "the quote opened here is never closed"
+            }
         },
         "tip": {
             "storeforward" : "all the buffered values will be kept in memory. Do not use this for high thoughput applications.",

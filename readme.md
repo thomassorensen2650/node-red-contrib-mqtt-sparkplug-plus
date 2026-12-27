@@ -99,6 +99,25 @@ msg.payload = {
 }
 ```
 
+### Import and export metrics as CSV
+
+The **Metrics** tab of the device has an **Import CSV** and an **Export CSV** button. The file has a row for each metric, with its name and data type:
+
+```csv
+name,dataType
+Machine1/Speed,Double
+Machine1/Running,Boolean
+Machine1/Motor,MotorType
+```
+
+- The header row is optional. With a header the columns can be in any order, and columns other than `name` and `dataType` (or `type`) are ignored. Without one, the first column is the name and the second the data type.
+- Columns can be separated by commas, semicolons or tabs, so files saved by Excel work in any locale.
+- The data type is one of the types in the type dropdown, or the name of a [template](#templates-udts) on the selected broker. Upper/lower case only matters for template names.
+- If a row is not valid (e.g. an unknown data type or a duplicate name), nothing is imported and the problems are listed by line number.
+- If the device already has metrics, you can choose to **merge** (update the types of existing metrics and add the new ones) or **replace all**.
+
+The import only changes the open dialog: press **Done** to keep it, or **Cancel** to discard it.
+
 ### Dynamic metric definitions
 
 Metrics definitions should normally be setup via the UI, but in some cases its beneficial to configure the metrics via code. This can be done by configuring the metrics using the `msg.definition` attribute.

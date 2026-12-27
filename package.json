@@ -19,6 +19,7 @@
     "mqtt-sparkplug-plus.js",
     "mqtt-sparkplug-plus.html",
     "sparkplug-array-types.js",
+    "resources/",
     "locales/",
     "icons/",
     "examples/",

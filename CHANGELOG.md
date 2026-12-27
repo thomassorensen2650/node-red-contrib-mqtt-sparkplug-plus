@@ -1,4 +1,10 @@
-### Unreleased : array datatypes
+### Unreleased : array datatypes, CSV import
+
+Added:
+- **Import and export device metrics as CSV (#51)**, from the Metrics tab of the device
+  node. Accepts comma, semicolon and tab separated files with a name and a data type (or
+  template name) per row. A file with invalid rows is refused with the line numbers.
+- The device dialog opens faster for devices with thousands of metrics.
 
 Fixed:
 - **Array metrics could not be used (#102).** The Sparkplug B 3.0 array datatypes
