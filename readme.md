@@ -372,6 +372,8 @@ msg = {
     }   
 ```
 
+Renaming an EoN Node that is already connected makes it reconnect: DDEATH and NDEATH are sent for the old name, followed by NBIRTH and DBIRTH for the new one.
+
 ## mqtt sparkplug in
 The *mqtt sparkplug in* node makes it possible to subscribe to sparkplug b mqtt topics. The node is almost identical to the default node-red *mqtt in* node, but it will decode the sparkplug/protobuf messages and deliver them in json.
 
